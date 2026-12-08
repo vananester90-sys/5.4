@@ -1,0 +1,113 @@
+
+name: Build INSURACE OXIDE APK
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Extract source archive if present
+        run: |
+          mkdir -p .build-source
+          for file in ./*.zip; do
+            if [ -f "$file" ]; then
+              unzip -oq "$file" -d .build-source
+            fi
+          done
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '11'
+
+      - name: Locate and arrange project
+        shell: bash
+        run: |
+          set -e
+
+          MAIN=$(find . -type f -name MainActivity.java \
+            -not -path './.git/*' \
+            -not -path './app/build/*' | head -n 1)
+
+          if [ -z "$MAIN" ]; then
+            echo "ERROR: MainActivity.java not found."
+            echo "Upload the extracted INSURACE source files or ZIP archive."
+            exit 1
+          fi
+
+          SRC_DIR=$(dirname "$MAIN")
+          PACKAGE=$(grep -m1 '^package ' "$MAIN" | sed 's/package //; s/;//' | tr -d ' ')
+          if [ -z "$PACKAGE" ]; then
+            echo "ERROR: Java package not found."
+            exit 1
+          fi
+
+          JAVA_DIR="app/src/main/java/$(echo "$PACKAGE" | tr '.' '/')"
+          mkdir -p "$JAVA_DIR"
+
+          find "$SRC_DIR" -maxdepth 1 -type f -name '*.java' \
+            -exec cp {} "$JAVA_DIR/" \;
+
+          MANIFEST=$(find . -type f -name AndroidManifest.xml \
+            -not -path './.git/*' | head -n 1)
+
+          APP_GRADLE=$(find . -type f -name app_build.gradle \
+            -not -path './.git/*' | head -n 1)
+
+          if [ -z "$APP_GRADLE" ]; then
+            APP_GRADLE=$(find . -type f -path '*/app/build.gradle' | head -n 1)
+          fi
+
+          if [ -z "$MANIFEST" ] || [ -z "$APP_GRADLE" ]; then
+            echo "ERROR: AndroidManifest.xml or app_build.gradle missing."
+            exit 1
+          fi
+
+          mkdir -p app
+          cp "$MANIFEST" app/src/main/AndroidManifest.xml
+          cp "$APP_GRADLE" app/build.gradle
+
+          if [ ! -f build.gradle ]; then
+            ROOT_GRADLE=$(find . -type f -name build.gradle \
+              ! -path './app/build.gradle' | head -n 1)
+            [ -n "$ROOT_GRADLE" ] && cp "$ROOT_GRADLE" build.gradle
+          fi
+
+          if [ ! -f settings.gradle ]; then
+            SETTINGS=$(find . -type f -name settings.gradle | head -n 1)
+            [ -n "$SETTINGS" ] && cp "$SETTINGS" settings.gradle
+          fi
+
+          test -f build.gradle
+          test -f settings.gradle
+          test -f app/build.gradle
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '7.6.4'
+
+      - name: Build APK
+        run: gradle :app:assembleDebug --stacktrace
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: INSURACE-OXIDE-v5.4-APK
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          
